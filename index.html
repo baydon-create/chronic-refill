@@ -444,6 +444,7 @@
   .drop-t span { color: var(--brand); }
   .drop-s { font-size: 12.5px; color: var(--text-3); margin-top: 2px; }
   .files { margin-top: 10px; }
+  .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
   .outs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
   .out { border: 1px solid var(--line); border-radius: 12px; padding: 16px 8px; display: flex; flex-direction: column; align-items: center; gap: 8px; font-weight: 500; font-size: 14px; color: var(--text-2); transition: all .15s; }
   .out .chip-ic { width: 38px; height: 38px; }
@@ -1011,7 +1012,9 @@
         <button class="out" data-out="lost"><span class="chip-ic x-gray"><i data-ic="userX"></i></span>Lost · got it elsewhere</button>
       </div>
       <div class="field" style="margin-top:16px"><label for="cmNote">Note</label><textarea class="ta" id="cmNote" placeholder="e.g. Confirmed Thursday, will take all items on the prescription"></textarea></div>
-      <div class="field" style="margin-top:14px" id="cmNextF"><label for="cmNext">Next follow-up</label><input class="in" id="cmNext" type="date"><div class="hint">The patient appears under Call-backs on this date</div></div>
+      <div class="field" style="margin-top:14px" id="cmNextF"><label for="cmNext" id="cmNextL">Next follow-up</label>
+        <div class="quick" id="cmQuick" hidden><button type="button" class="btn btn-sm" data-qd="1">Tomorrow</button><button type="button" class="btn btn-sm" data-qd="3">In 3 days</button><button type="button" class="btn btn-sm" data-qd="7">In 1 week</button><button type="button" class="btn btn-sm" data-qd="14">In 2 weeks</button></div>
+        <input class="in" id="cmNext" type="date"><div class="hint" id="cmNextH">The patient appears under Call-backs on this date</div></div>
     </div>
     <div class="m-foot">
       <button class="btn" data-close>Cancel</button>
@@ -1219,7 +1222,11 @@ function normalise(p) {
   const r = revenue(p); p.estRev = r.est; p.upsell = r.upsell;
   return p;
 }
-const dueDate = p => addDays(p.lastDate, p.cycle);
+const cycleDue = p => addDays(p.lastDate, p.cycle); // when the medicine runs out, from the last dispense
+// "Rescheduled" on a call moves the patient's due date to the chosen day, until the next refill is recorded.
+// It is the newest rescheduling call made since the last dispense (refills mark it done).
+const reschedOf = p => p.logs.find(l => l.outcome === 'miss' && l.next && !l.done && l.date >= p.lastDate) || null;
+const dueDate = p => { const r = reschedOf(p); return r ? r.next : cycleDue(p); };
 const daysToDue = p => diffDays(todayISO(), dueDate(p));
 function status(p) {
   if (isLost(p)) return { key: 'lost', b: 'b-lost', t: 'muted', col: 'var(--text-3)', ring: '#8A94A6' };
@@ -1236,7 +1243,7 @@ const lastLog = p => p.logs[0] || null;
 const isLost = p => { const l = lastLog(p); return !!(l && l.outcome === 'lost'); };
 const active = () => patients.filter(p => !isLost(p));
 const dueLabel = p => isLost(p) ? 'Lost' : relDays(daysToDue(p));
-const callbackDue = (p, on = todayISO()) => { const l = lastLog(p); return !!(l && l.next && l.next <= on); };
+const callbackDue = (p, on = todayISO()) => { const l = lastLog(p); return !!(l && l.next && l.next <= on && l !== reschedOf(p)); }; // a reschedule shows as due, not as a call-back
 const isUpsell = p => !isLost(p) && revenue(p).upsell > 0;
 const FILTERS = {
   all:      { title: 'All patients',            test: () => true },
@@ -1298,6 +1305,7 @@ function outcomeMeta(o) {
     : o === 'miss' ? { label: 'Rescheduled', short: 'Rescheduled', icon: 'calendar', t: 't-violet', x: 'x-violet' }
     : { label: 'No answer', short: 'No answer', icon: 'phoneOff', t: 't-red', x: 'x-red' };
 }
+const movedHTML = p => { const r = !isLost(p) && reschedOf(p); return r ? `<div class="who-m t-violet nw" title="Rescheduled on ${fmtDate(r.date)}">${ic('calendar')} Moved from ${fmtShort(cycleDue(p))}</div>` : ''; };
 function contactHTML(p) {
   const l = lastLog(p);
   if (!l) return '<span class="muted sm">Not contacted</span>';
@@ -1518,7 +1526,7 @@ function renderPatients() {
       <td>${whoHTML(p, `${id} · ${phoneLink(p)}`)}</td>
       <td>${rxTag(p.rxtype)}<div class="who-m" style="margin-top:4px;max-width:190px">${esc(p.condition) || plural(p.meds.length, 'medicine')}</div></td>
       <td class="cyc"><div class="cyc-bar"><span style="width:${cp.pct * 100}%;background:${st.col}"></span></div><div class="cyc-t"><span>Day ${cp.elapsed} of ${p.cycle}</span><span>${Math.round(cp.pct * 100)}%</span></div></td>
-      <td><div class="nw" style="font-weight:500">${fmtDate(dueDate(p))}</div><div style="margin-top:4px"><span class="badge ${st.b}">${dueLabel(p)}</span></div></td>
+      <td><div class="nw" style="font-weight:500">${fmtDate(dueDate(p))}</div><div style="margin-top:4px"><span class="badge ${st.b}">${dueLabel(p)}</span></div>${movedHTML(p)}</td>
       <td>${contactHTML(p)}</td>
       <td class="r">${valueHTML(p)}</td>
       <td class="r"><div class="acts" data-stop>
@@ -1531,7 +1539,7 @@ function renderPatients() {
     const st = status(p), cp = cycleProgress(p), id = esc(p.id);
     return `<div class="pc" data-open="${id}">
       <div class="pc-top">${whoHTML(p, `${rxName(p.rxtype)} · ${phoneLink(p)}`)}<span class="badge ${st.b}">${dueLabel(p)}</span></div>
-      <div class="pc-mid"><div class="cyc-bar"><span style="width:${cp.pct * 100}%;background:${st.col}"></span></div><div class="cyc-t"><span>Day ${cp.elapsed} of ${p.cycle} · due ${fmtShort(dueDate(p))}</span><span>${Math.round(cp.pct * 100)}%</span></div></div>
+      <div class="pc-mid"><div class="cyc-bar"><span style="width:${cp.pct * 100}%;background:${st.col}"></span></div><div class="cyc-t"><span>Day ${cp.elapsed} of ${p.cycle} · due ${fmtShort(dueDate(p))}${reschedOf(p) ? ' (moved)' : ''}</span><span>${Math.round(cp.pct * 100)}%</span></div></div>
       <div class="pc-bot"><div>${valueHTML(p)}</div><div class="acts" data-stop>
         <button class="btn btn-sm btn-brand" data-call="${id}">${ic('phone')}Call</button>
         <button class="ib" data-refill="${id}" aria-label="Record refill">${ic('package')}</button>
@@ -1854,7 +1862,7 @@ function openDetail(id) {
     <div class="dr-cycle">
       <div class="ring">${ringSVG(cp.pct, st.ring, 34, 7, 'rgba(255,255,255,.1)')}<div class="c"><div><b>${Math.round(cp.pct * 100)}%</b><span>of cycle</span></div></div></div>
       <div class="dr-ci">
-        <div><div class="l">Next refill</div><div class="v">${fmtDate(dueDate(p))}</div></div>
+        <div><div class="l">Next refill${reschedOf(p) ? ' · rescheduled' : ''}</div><div class="v">${fmtDate(dueDate(p))}</div>${reschedOf(p) ? `<div class="l" style="margin-top:2px">was ${fmtDate(cycleDue(p))}</div>` : ''}</div>
         <div><div class="l">Status</div><div class="v">${dueLabel(p)}</div></div>
         <div><div class="l">Last dispense</div><div class="v">${fmtDate(p.lastDate)}</div></div>
         <div><div class="l">Cycle</div><div class="v">${p.cycle} days · ${rxName(p.rxtype)}</div></div>
@@ -1869,7 +1877,7 @@ function openDetail(id) {
   const tl = ev.length ? ev.map(e => {
     if (e.f) return `<div class="tl"><span class="dot x-brand">${ic('package')}</span><div class="tl-h">Refill dispensed <span>· ${fmtDate(e.date)}</span><button class="ib sm" data-rf="${e.i}" title="Edit refill" aria-label="Edit refill">${ic('edit')}</button></div><div class="tl-b">${sar(e.f.amount, 2)}${e.f.days ? ` · ${e.f.days} days` : ''} · ${rxName(e.f.rxtype)}</div></div>`;
     const m = outcomeMeta(e.l.outcome);
-    return `<div class="tl"><span class="dot ${m.x}">${ic(m.icon)}</span><div class="tl-h">${m.label} <span>· ${fmtDate(e.date)}</span></div>${e.l.note ? `<div class="tl-b">${esc(e.l.note)}</div>` : ''}${e.l.next ? `<div class="tl-b muted">Follow-up ${fmtDate(e.l.next)}</div>` : ''}</div>`;
+    return `<div class="tl"><span class="dot ${m.x}">${ic(m.icon)}</span><div class="tl-h">${m.label} <span>· ${fmtDate(e.date)}</span></div>${e.l.note ? `<div class="tl-b">${esc(e.l.note)}</div>` : ''}${e.l.next ? `<div class="tl-b muted">${e.l.outcome === 'miss' ? 'Refill moved to' : 'Follow-up'} ${fmtDate(e.l.next)}</div>` : ''}</div>`;
   }).join('') : '<div class="muted sm">No calls or refills recorded yet</div>';
   const lost = isLost(p) && lastLog(p);
   $('drBody').innerHTML = `
@@ -2031,7 +2039,8 @@ function openCall(id) {
   const p = getP(id); if (!p) return;
   state.callId = id; state.outcome = null;
   $('cmS').innerHTML = `${esc(p.name)} · <a href="tel:${tel(p.phone)}" class="t-brand">${esc(p.phone)}</a>`;
-  $('cmNote').value = ''; $('cmNext').value = ''; $('cmNext').classList.remove('bad'); $('cmNextF').hidden = false;
+  $('cmNote').value = ''; $('cmNext').value = ''; $('cmNext').classList.remove('bad'); $('cmNextF').hidden = false; $('cmQuick').hidden = true;
+  $('cmNextL').textContent = 'Next follow-up'; $('cmNextH').textContent = 'The patient appears under Call-backs on this date';
   document.querySelectorAll('.out').forEach(b => b.className = 'out');
   openModal('cm');
 }
@@ -2042,15 +2051,19 @@ function pickOutcome(o) {
   $('cmNextF').hidden = o === 'lost'; // a lost patient is not followed up
   $('cmNote').placeholder = o === 'lost' ? 'e.g. Dispensed at another pharmacy on 5 Oct' : 'e.g. Confirmed Thursday, will take all items on the prescription';
   $('cmNext').value = o === 'lost' ? '' : o === 'miss' ? addDays(t, 2) : o === 'no' ? addDays(t, 1) : (p && dueDate(p) > t ? dueDate(p) : addDays(t, 3));
+  $('cmQuick').hidden = o !== 'miss';
+  $('cmNextL').textContent = o === 'miss' ? 'New refill date' : 'Next follow-up';
+  $('cmNextH').textContent = o === 'miss' ? `The patient moves to this date in the due list${p ? ` (was ${fmtDate(cycleDue(p))})` : ''}` : 'The patient appears under Call-backs on this date';
 }
 function saveCall() {
   if (!state.outcome) return toast('Choose a call outcome', 'warn');
   const p = getP(state.callId); if (!p) return;
   const next = state.outcome === 'lost' ? '' : $('cmNext').value;
+  if (state.outcome === 'miss' && !next) { $('cmNext').classList.add('bad'); return toast('Choose the new refill date', 'warn'); }
   if (next && next < todayISO()) { $('cmNext').classList.add('bad'); return toast('Follow-up date cannot be in the past', 'warn'); }
   p.logs.unshift({ date: todayISO(), outcome: state.outcome, note: $('cmNote').value.trim(), next });
   persist(); closeModal('cm');
-  toast(state.outcome === 'won' ? `${p.name} confirmed coming` : state.outcome === 'lost' ? `${p.name} marked lost · removed from the queue, history kept` : 'Call logged', 'ok');
+  toast(state.outcome === 'won' ? `${p.name} confirmed coming` : state.outcome === 'lost' ? `${p.name} marked lost · removed from the queue, history kept` : state.outcome === 'miss' ? `${p.name} moved to ${fmtDate(next)} · ${dueLabel(p).toLowerCase()}` : 'Call logged', 'ok');
   render(); refreshDetail();
 }
 function reactivate(id) {
@@ -2112,6 +2125,7 @@ function saveRefill() {
     p.refills.unshift({ date, amount, rxtype: type, days, prev: { lastDate: p.lastDate, lastRev: p.lastRev, rxtype: p.rxtype, fullRev: p.fullRev, cycle: p.cycle } });
     p.lastDate = date; p.lastRev = amount; p.rxtype = type; p.cycle = days;
     if (type === 'full' && amount > p.fullRev) p.fullRev = amount;
+    p.logs.forEach(l => { if (l.outcome === 'miss' && l.next && !l.done) l.done = true; }); // dispensed: any rescheduled date is used up
   }
   normalise(p); persist(); closeModal('rm');
   toast(`${idx != null ? 'Refill updated' : 'Refill recorded'} · next due ${fmtDate(dueDate(p))}`, 'ok'); render(); refreshDetail();
@@ -2451,7 +2465,7 @@ function toast(msg, kind = 'ok') {
 function toggleMenu(open) { const m = $('menu'), o = open ?? !m.classList.contains('open'); m.classList.toggle('open', o); $('menuBtn').setAttribute('aria-expanded', o); }
 document.addEventListener('click', e => {
   if (!e.target.closest('.menu-wrap')) toggleMenu(false);
-  const el = e.target.closest('[data-nav],[data-act],[data-call],[data-refill],[data-edit],[data-open],[data-close],[data-out],[data-rmfile],[data-view],[data-dr],[data-rf],[data-h],[data-stop]');
+  const el = e.target.closest('[data-nav],[data-act],[data-call],[data-refill],[data-edit],[data-open],[data-close],[data-out],[data-qd],[data-rmfile],[data-view],[data-dr],[data-rf],[data-h],[data-stop]');
   if (!el) return;
   const d = el.dataset;
   if (d.nav) { e.preventDefault(); closeDetail(); return navigate(d.nav); }
@@ -2462,6 +2476,7 @@ document.addEventListener('click', e => {
   if (d.edit) return openForm(d.edit);
   if (d.close !== undefined) return closeModal(el.closest('.overlay').id);
   if (d.out) return pickOutcome(d.out);
+  if (d.qd) { $('cmNext').value = addDays(todayISO(), +d.qd); $('cmNext').classList.remove('bad'); return; }
   if (d.rmfile) { state.tempFiles.splice(+d.rmfile, 1); return renderTempFiles(); }
   if (d.view) return viewFile(state.detailId, +d.view);
   if (d.h) { state.horizon = +d.h; return renderForecast(); }
