@@ -35,7 +35,7 @@ app.on('web-contents-created', (_e, contents) => guard(contents));
 function createWindow() {
   win = new BrowserWindow({
     width: 1400, height: 900, minWidth: 380, minHeight: 600, show: false,
-    title: 'ChronicRx', backgroundColor: '#0B1220', autoHideMenuBar: true,
+    title: 'ChronicRx', backgroundColor: '#F5F6F8', autoHideMenuBar: true,
     icon: path.join(__dirname, 'build/icon.png'),
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },
   });
